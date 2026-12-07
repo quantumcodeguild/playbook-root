@@ -1,0 +1,29 @@
+# Downloaded firmware, tools, root scripts, keys, and backups
+build/
+
+# Package outputs
+*.apk
+*.ap_
+*.bar
+*.signed
+*.EXE
+
+# Keys and secrets
+*.p12
+*.pk8
+*.pem
+*.csk
+*.db
+*_rsa
+*_rsa.pub
+known_hosts
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*~
+*.swp
