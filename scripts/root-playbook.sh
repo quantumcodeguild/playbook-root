@@ -17,6 +17,11 @@ SPLIT_DIR=""
 SSH_KEY=""
 BAR_FILE=""
 
+# QNX PPS display object. power_brain owns it and accepts signed 32-bit
+# timeout values in seconds, so INT32_MAX is an effectively-infinite timeout.
+PPS_DISPLAY="/pps/services/power/display"
+KEEP_AWAKE_TIMEOUT="2147483647"
+
 DEVICE_IP="${PLAYBOOK_DEVICE_IP:-169.254.0.1}"
 DEVICE_PASSWORD="${PLAYBOOK_DEVICE_PASSWORD:-}"
 ASSUME_YES=0
@@ -76,6 +81,8 @@ Commands:
   ssh-key           Generate/install a 4096-bit RSA key via qconn and test SSH
   harden            Disable qconn:9090, lock down sshd, fix root-kit permissions
   install           Install an unsigned BAR via the Development Mode web installer
+  keep-awake        Disable display dimming/timeouts so the screen stays lit
+  restore-display   Restore the PlayBook's default display timeouts
   all               Guided: download, flash, root, install key, harden
 
 Options:
@@ -121,6 +128,10 @@ Procedure (what "all" does):
 After a reboot: enable Development Mode, then run:
   ./scripts/root-playbook.sh root
   ./scripts/root-playbook.sh ssh-key
+  ./scripts/root-playbook.sh keep-awake   # keep the clock screen lit
+
+The keep-awake command writes the QNX display PPS object directly. It needs
+root SSH (run root and ssh-key first) and takes effect immediately.
 EOF
 }
 
@@ -979,6 +990,93 @@ SSH: ssh -F ${SSH_DIR}/config playbook
 EOF
 }
 
+require_root_ssh() {
+    [[ -f "$SSH_KEY" ]] || die "SSH key not found: ${SSH_KEY}. Run ssh-key first."
+    ssh_test || die "SSH key login does not work yet. Run ssh-key first."
+}
+
+write_display_pps() {
+    local cmd="" line
+    for line in "$@"; do
+        cmd+="echo '${line}' >> ${PPS_DISPLAY}; "
+    done
+    remote_sh "$cmd"
+}
+
+show_display_pps() {
+    local content
+    if ! content="$(remote_sh "cat ${PPS_DISPLAY}")"; then
+        warn "Could not read ${PPS_DISPLAY}."
+        return 1
+    fi
+    printf '%s\n' "$content" >&2
+}
+
+verify_keep_awake() {
+    local content key failed=0
+    content="$(remote_sh "cat ${PPS_DISPLAY}")" || return 1
+    for key in backlightTimeout sleepTimeout backlightTimeoutCharging sleepTimeoutCharging; do
+        if ! printf '%s\n' "$content" | grep -Eq "^${key}:n:${KEEP_AWAKE_TIMEOUT}$"; then
+            warn "${key} did not read back as ${KEEP_AWAKE_TIMEOUT}."
+            failed=1
+        fi
+    done
+    for key in backlightAutoDim backlightAutoDimCharging; do
+        if ! printf '%s\n' "$content" | grep -Eq "^${key}:b:false$"; then
+            warn "${key} did not read back as false."
+            failed=1
+        fi
+    done
+    return "$failed"
+}
+
+keep_awake() {
+    local values=(
+        "backlightAutoDim:b:false"
+        "backlightAutoDimCharging:b:false"
+        "backlightTimeout:n:${KEEP_AWAKE_TIMEOUT}"
+        "backlightTimeoutCharging:n:${KEEP_AWAKE_TIMEOUT}"
+        "sleepTimeout:n:${KEEP_AWAKE_TIMEOUT}"
+        "sleepTimeoutCharging:n:${KEEP_AWAKE_TIMEOUT}"
+    )
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        log "DRY RUN: write keep-awake values to ${PPS_DISPLAY} on ${DEVICE_IP}:"
+        printf '  %s\n' "${values[@]}" >&2
+        return 0
+    fi
+    require_root_ssh
+    log "Disabling display dimming and standby timeouts via ${PPS_DISPLAY}"
+    write_display_pps "${values[@]}"
+    show_display_pps || true
+    if verify_keep_awake; then
+        log "Keep-awake applied; the display should stay lit while the clock app is visible."
+    else
+        warn "Some values did not read back as expected. power_brain may have rejected them."
+    fi
+}
+
+restore_display() {
+    local values=(
+        "backlightAutoDim:b:true"
+        "backlightAutoDimCharging:b:true"
+        "backlightTimeout:n:90"
+        "backlightTimeoutCharging:n:300"
+        "sleepTimeout:n:120"
+        "sleepTimeoutCharging:n:300"
+        "sleepGracePeriod:n:5"
+    )
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        log "DRY RUN: restore default display values on ${PPS_DISPLAY} on ${DEVICE_IP}:"
+        printf '  %s\n' "${values[@]}" >&2
+        return 0
+    fi
+    require_root_ssh
+    log "Restoring PlayBook default display timeouts via ${PPS_DISPLAY}"
+    write_display_pps "${values[@]}"
+    show_display_pps || true
+    log "Display defaults restored."
+}
+
 guided_all() {
     cat <<'EOF'
 
@@ -1038,6 +1136,9 @@ Root is complete but tethered. After every reboot:
   1. Turn Development Mode back on.
   2. ./scripts/root-playbook.sh root --device-password '<password>'
   3. ./scripts/root-playbook.sh ssh-key
+  4. ./scripts/root-playbook.sh keep-awake   # keep the clock screen lit
+
+To undo keep-awake, run: ./scripts/root-playbook.sh restore-display
 EOF
 }
 
@@ -1062,6 +1163,8 @@ main() {
         ssh-key)        check_host 0; install_ssh_key ;;
         harden)         check_host 0; harden_root_kit ;;
         install)        check_host 0; install_bar ;;
+        keep-awake)     check_host 0; keep_awake ;;
+        restore-display) check_host 0; restore_display ;;
         all)            guided_all ;;
         -h|--help|help) usage ;;
         *)              die "Unknown command: ${command} (use --help)" ;;

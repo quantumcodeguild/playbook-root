@@ -139,6 +139,8 @@ action without touching the tablet.
 | `ssh-key` | Generate and install a 4096-bit RSA key via qconn, then test SSH |
 | `harden` | Disable qconn:9090, lock down sshd, fix root-kit permissions |
 | `install` | Install an unsigned BAR via the Development Mode web installer |
+| `keep-awake` | Disable PlayBook display dimming and standby timeouts via QNX PPS |
+| `restore-display` | Restore the PlayBook's default display timeouts |
 | `all` | Guided: download, flash, root, install key, harden |
 
 Useful options:
@@ -162,10 +164,34 @@ tablet, turn Development Mode back on, then re-arm the root:
 ```bash
 ./scripts/root-playbook.sh root --device-password '<password>'
 ./scripts/root-playbook.sh ssh-key    # only needed if the key is not present
+./scripts/root-playbook.sh keep-awake # keep the desk-clock screen lit
 ```
 
 The `harden` changes persist in `/accounts/devuser`; re-running `root` restores
 the hardened files, so the port-9090 door stays closed.
+
+## Keeping the screen awake
+
+Android wake locks only control the Android runtime. On the PlayBook the
+backlight and standby timers live in QNX, so an app can be "awake" while the
+display still dims and sleeps. `keep-awake` writes the QNX PPS display object
+directly, which is the reliable fix on rooted hardware:
+
+```bash
+./scripts/root-playbook.sh keep-awake
+```
+
+It disables automatic dimming and sets the battery and charger backlight/standby
+timeouts to `2147483647` seconds (the maximum `power_brain` accepts, about 68
+years). SSH/root must already be working. Undo it at any time with:
+
+```bash
+./scripts/root-playbook.sh restore-display
+```
+
+The values take effect immediately. They are not guaranteed to survive a
+reboot, and the root itself is tethered, so re-run `keep-awake` after each
+reboot (or after re-running `root`).
 
 ## Downloaded artifacts
 
